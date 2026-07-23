@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Revise147 - Spaced Repetition Planner</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+            },
+            rev1: {
+              light: '#fff7ed',
+              DEFAULT: '#f97316',
+              dark: '#ea580c',
+            },
+            rev2: {
+              light: '#f0fdf4',
+              DEFAULT: '#10b981',
+              dark: '#059669',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <!-- React and Babel -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    /* Material 3 smooth feel & mobile optimizations */
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .custom-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* Swipe container feel */
+    .swipe-item {
+      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+  </style>
+</head>
+<body class="bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 antialiased min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // --- REVISION ALGORITHMS CONFIGURATION ---
+    const ALGORITHMS = {
+      '1-4-7': {
+        name: 'Standard 1-4-7',
+        offsets: [0, 3, 6], // Day 1 (0 offset), Day 4 (+3d), Day 7 (+6d)
+        labels: ['New Topic', 'Revision 1', 'Revision 2']
+      },
+      '1-3-7-15-30': {
+        name: 'Extended (1-3-7-15-30)',
+        offsets: [0, 2, 6, 14, 29],
+        labels: ['New Topic', 'Revision 1', 'Revision 2', 'Revision 3', 'Mastery']
+      },
+      '1-2-4-7': {
+        name: 'Quick Pace (1-2-4-7)',
+        offsets: [0, 1, 3, 6],
+        labels: ['New Topic', 'Revision 1', 'Revision 2', 'Final Review']
+      }
+    };
+
+    // --- UTILITY FUNCTIONS ---
+    const formatDate = (dateObj) => {
+      const year = dateObj.getFullYear();
+      const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const day = String(dateObj.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+
+    const parseDateStr = (dateStr) => {
+      const [year, month, day] = dateStr.split('-').map(Number);
+      return new Date(year, month - 1, day);
+    };
+
+    const addDays = (dateStr, days) => {
+      const d = parseDateStr(dateStr);
+      d.setDate(d.getDate() + days);
+      return formatDate(d);
+    };
+
+    const getDisplayDate = (dateStr) => {
+      const today = formatDate(new Date());
+      const yesterday = addDays(today, -1);
+      const tomorrow = addDays(today, 1);
+
+      if (dateStr === today) return 'Today';
+      if (dateStr === yesterday) return 'Yesterday';
+      if (dateStr === tomorrow) return 'Tomorrow';
+
+      const d = parseDateStr(dateStr);
+      return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    };
+
+    const generateId = () => Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
+
+    // --- SVG ICONS (Self-contained) ---
+    const Icons = {
+      Calendar: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>,
+      Plus: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/></svg>,
+      Check: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"/></svg>,
+      Trash: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>,
+      Edit: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>,
+      Star: ({ filled }) => <svg className={`w-5 h-5 ${filled ? 'text-amber-400 fill-amber-400' : 'text-gray-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>,
+      Stats: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>,
+      Search: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>,
+      Settings: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>,
+      ChevronLeft: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"/></svg>,
+      ChevronRight: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"/></svg>,
+      Flame: () => <svg className="w-5 h-5 text-orange-500 fill-orange-500" viewBox="0 0 24 24"><path d="M12 23c-4.97 0-9-3.58-9-8 0-4.19 3.02-9.53 7.82-13.38a1 1 0 0 1 1.56.24c.73 1.25 1.27 2.84 1.27 4.29 0 2.28-1.5 4.35-2.5 5.5 2.5-1 5.5.5 6.5 3 1 2.5.5 5.5-1.5 6.85 1.5.5 2.5 1.5 2.5 3 0 3.87-3.13 6.5-6.65 6.5z"/></svg>,
+      Copy: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>,
+      FileText: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>,
+      Moon: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>,
+      Sun: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>,
+      Tag: () => <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>,
+      Bell: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+    };
+
+    // --- INITIAL SEED DATA FOR FRESH TESTING ---
+    const SEED_TOPICS = (todayStr) => {
+      const d1 = addDays(todayStr, -6);
+      const d2 = addDays(todayStr, -3);
+      const d3 = todayStr;
+
+      return [
+        {
+          id: 'topic-1',
+          title: 'Indian Constitution - Preamble & Fundamental Rights',
+          subject: 'Polity',
+          notes: 'Focus on Articles 14-32 and key landmark Supreme Court cases.',
+          createdAt: d1,
+          starred: true,
+          algorithm: '1-4-7',
+          schedules: [
+            { id: 's1-0', type: 'new', date: d1, revisionNum: 0, completed: true, completedAt: `${d1}T09:30:00Z` },
+            { id: 's1-1', type: 'rev1', date: addDays(d1, 3), revisionNum: 1, completed: true, completedAt: `${addDays(d1, 3)}T11:00:00Z` },
+            { id: 's1-2', type: 'rev2', date: addDays(d1, 6), revisionNum: 2, completed: false, completedAt: null }
+          ],
+          attachments: [{ name: 'Polity_Notes.pdf', size: '1.2 MB' }]
+        },
+        {
+          id: 'topic-2',
+          title: 'Profit, Loss & Discount Formulas',
+          subject: 'Maths',
+          notes: 'Memorize successive discount formulas and mark-up percentage shortcuts.',
+          createdAt: d2,
+          starred: false,
+          algorithm: '1-4-7',
+          schedules: [
+            { id: 's2-0', type: 'new', date: d2, revisionNum: 0, completed: true, completedAt: `${d2}T14:15:00Z` },
+            { id: 's2-1', type: 'rev1', date: addDays(d2, 3), revisionNum: 1, completed: false, completedAt: null },
+            { id: 's2-2', type: 'rev2', date: addDays(d2, 6), revisionNum: 2, completed: false, completedAt: null }
+          ],
+          attachments: []
+        },
+        {
+          id: 'topic-3',
+          title: 'Photosynthesis & Light Reaction Cycle',
+          subject: 'Biology',
+          notes: 'Diagram of Thylakoid Membrane, ATP Synthase, NADPH generation.',
+          createdAt: d3,
+          starred: true,
+          algorithm: '1-4-7',
+          schedules: [
+            { id: 's3-0', type: 'new', date: d3, revisionNum: 0, completed: false, completedAt: null },
+            { id: 's3-1', type: 'rev1', date: addDays(d3, 3), revisionNum: 1, completed: false, completedAt: null },
+            { id: 's3-2', type: 'rev2', date: addDays(d3, 6), revisionNum: 2, completed: false, completedAt: null }
+          ],
+          attachments: []
+        }
+      ];
+    };
+
+    // --- MAIN APP COMPONENT ---
+    function App() {
+      const todayStr = useMemo(() => formatDate(new Date()), []);
+      
+      // Persistence State
+      const [topics, setTopics] = useState(() => {
+        const saved = localStorage.getItem('revise147_topics');
+        return saved ? JSON.parse(saved) : SEED_TOPICS(todayStr);
+      });
+
+      const [selectedDate, setSelectedDate] = useState(todayStr);
+      const [currentTab, setCurrentTab] = useState('planner'); // 'planner', 'stats', 'search', 'settings'
+      const [isDarkMode, setIsDarkMode] = useState(() => {
+        return localStorage.getItem('revise147_theme') === 'dark' || 
+          window.matchMedia('(prefers-color-scheme: dark)').matches;
+      });
+
+      const [selectedAlgorithm, setSelectedAlgorithm] = useState('1-4-7');
+      const [notifications, setNotifications] = useState(() => {
+        const saved = localStorage.getItem('revise147_notifications');
+        return saved ? JSON.parse(saved) : { enabled: true, morningTime: '08:00', eveningTime: '20:00' };
+      });
+
+      // Modals and UI States
+      const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+      const [editingTopic, setEditingTopic] = useState(null);
+      const [viewingTopic, setViewingTopic] = useState(null);
+      const [notificationBanner, setNotificationBanner] = useState(null);
+
+      // Save to localStorage
+      useEffect(() => {
+        localStorage.setItem('revise147_topics', JSON.stringify(topics));
+      }, [topics]);
+
+      useEffect(() => {
+        if (isDarkMode) {
+          document.documentElement.classList.add('dark');
+          localStorage.setItem('revise147_theme', 'dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+          localStorage.setItem('revise147_theme', 'light');
+        }
+      }, [isDarkMode]);
+
+      useEffect(() => {
+        localStorage.setItem('revise147_notifications', JSON.stringify(notifications));
+      }, [notifications]);
+
+      // Check daily morning/evening simulated reminders
+      useEffect(() => {
+        if (!notifications.enabled) return;
+        const now = new Date();
+        const hour = now.getHours();
+        
+        // Count today's pending tasks
+        const todayTasks = [];
+        topics.forEach(t => {
+          t.schedules.forEach(s => {
+            if (s.date === todayStr && !s.completed) todayTasks.push(t);
+          });
+        });
+
+        if (todayTasks.length > 0 && hour >= 18) {
+          setNotificationBanner(`Evening Reminder: You still have ${todayTasks.length} study tasks left for today!`);
+        } else if (todayTasks.length > 0 && hour >= 7 && hour < 12) {
+          setNotificationBanner(`Morning Reminder: Your daily 1-4-7 study plan has ${todayTasks.length} topics ready.`);
+        }
+      }, [todayStr, notifications]);
+
+      // --- TOPIC ACTIONS ---
+      const handleAddTopic = (newTopicData) => {
+        const { title, subject, notes, starred, startDate, algorithmKey } = newTopicData;
+        const algo = ALGORITHMS[algorithmKey || selectedAlgorithm];
+        const topicId = generateId();
+        const baseDate = startDate || selectedDate;
+
+        // Automatically schedule tasks based on algorithm rule!
+        const schedules = algo.offsets.map((offset, index) => {
+          let type = 'new';
+          if (index === 1) type = 'rev1';
+          else if (index >= 2) type = `rev${index}`;
+
+          return {
+            id: generateId(),
+            type: type,
+            date: addDays(baseDate, offset),
+            revisionNum: index,
+            completed: false,
+            completedAt: null
+          };
+        });
+
+        const newTopic = {
+          id: topicId,
+          title: title.trim(),
+          subject: subject.trim() || 'General',
+          notes: notes.trim(),
+          createdAt: baseDate,
+          starred: !!starred,
+          algorithm: algorithmKey || selectedAlgorithm,
+          schedules: schedules,
+          attachments: []
+        };
+
+        setTopics(prev => [newTopic, ...prev]);
+        setIsAddModalOpen(false);
+      };
+
+      const handleToggleComplete = (topicId, scheduleId) => {
+        setTopics(prev => prev.map(t => {
+          if (t.id !== topicId) return t;
+          const updatedSchedules = t.schedules.map(s => {
+            if (s.id !== scheduleId) return s;
+            const newCompleted = !s.completed;
+            return {
+              ...s,
+              completed: newCompleted,
+              completedAt: newCompleted ? new Date().toISOString() : null
+            };
+          });
+          return { ...t, schedules: updatedSchedules };
+        }));
+      };
+
+      const handleToggleStar = (topicId) => {
+        setTopics(prev => prev.map(t => 
+          t.id === topicId ? { ...t, starred: !t.starred } : t
+        ));
+      };
+
+      const handleDeleteTopic = (topicId) => {
+        if (window.confirm('Delete this topic and all its auto-scheduled revisions?')) {
+          setTopics(prev => prev.filter(t => t.id !== topicId));
+          if (viewingTopic && viewingTopic.id === topicId) setViewingTopic(null);
+        }
+      };
+
+      const handleUpdateTopic = (updatedTopic) => {
+        setTopics(prev => prev.map(t => t.id === updatedTopic.id ? updatedTopic : t));
+        setEditingTopic(null);
+        if (viewingTopic && viewingTopic.id === updatedTopic.id) setViewingTopic(updatedTopic);
+      };
+
+      const handleCopyTopicToDate = (topic, newTargetDate) => {
+        handleAddTopic({
+          title: `${topic.title} (Copy)`,
+          subject: topic.subject,
+          notes: topic.notes,
+          starred: topic.starred,
+          startDate: newTargetDate,
+          algorithmKey: topic.algorithm
+        });
+      };
+
+      const handleResetData = () => {
+        if (window.confirm('Reset all study data to sample topics?')) {
+          setTopics(SEED_TOPICS(todayStr));
+        }
+      };
+
+      // Export CSV
+      const handleExportCSV = () => {
+        let csvContent = "data:text/csv;charset=utf-8,Topic,Subject,Creation Date,Type,Scheduled Date,Status,Completed At\n";
+        topics.forEach(t => {
+          t.schedules.forEach(s => {
+            const row = [
+              `"${t.title.replace(/"/g, '""')}"`,
+              `"${t.subject}"`,
+              t.createdAt,
+              s.type === 'new' ? 'New Topic' : `Revision ${s.revisionNum}`,
+              s.date,
+              s.completed ? 'Completed' : 'Pending',
+              s.completedAt || ''
+            ].join(",");
+            csvContent += row + "\n";
+          });
+        });
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", `study_revision_export_${todayStr}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      };
+
+      // JSON Backup/Restore
+      const handleExportBackup = () => {
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(topics, null, 2));
+        const downloadAnchor = document.createElement('a');
+        downloadAnchor.setAttribute("href", dataStr);
+        downloadAnchor.setAttribute("download", `revise147_backup_${todayStr}.json`);
+        document.body.appendChild(downloadAnchor);
+        downloadAnchor.click();
+        downloadAnchor.remove();
+      };
+
+      const handleImportBackup = (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            const imported = JSON.parse(e.target.result);
+            if (Array.isArray(imported)) {
+              setTopics(imported);
+              alert("Backup restored successfully!");
+            } else {
+              alert("Invalid backup file structure.");
+     
